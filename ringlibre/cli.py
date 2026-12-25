@@ -49,7 +49,7 @@ def cmd_init(args, cfg: Config) -> int:
 
 
 def cmd_sync(args, cfg: Config) -> int:
-    binary = shutil.which(cfg.oura_bin) or (cfg.oura_bin if Path(cfg.oura_bin).exists() else None)
+    binary = _oura_binary(cfg)
     if not binary:
         print(f"Can't find the open_oura binary ({cfg.oura_bin}). Run scripts/install.sh, "
               "or set it with `ringlibre init --oura-bin /path/to/oura`.", file=sys.stderr)
@@ -62,6 +62,50 @@ def cmd_sync(args, cfg: Config) -> int:
            "--db", str(Path(cfg.db).expanduser()), "sync"]
     print("Running:", " ".join(cmd), file=sys.stderr)
     return subprocess.call(cmd)
+
+
+def _oura_binary(cfg: Config) -> str | None:
+    return shutil.which(cfg.oura_bin) or (cfg.oura_bin if Path(cfg.oura_bin).exists() else None)
+
+
+def cmd_probe(args, cfg: Config) -> int:
+    """Read-only check that works while the ring stays paired with the Oura app.
+
+    Runs open_oura's `scan` and an unauthenticated `info`, which reads firmware
+    and serial but no history. No key is passed, so nothing is installed,
+    reset or synced. The scratch database keeps open_oura from picking up a
+    key file sitting next to the real one.
+    """
+    binary = _oura_binary(cfg)
+    if not binary:
+        print("Can't find the open_oura binary. Run scripts/install.sh first.", file=sys.stderr)
+        return 2
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = str(Path(tmp) / "probe.db")
+        base = [binary, "--name", cfg.ring_name, "--db", scratch]
+        print("Scanning. Turn your phone's Bluetooth off for a minute so the ring advertises.\n")
+        rc = subprocess.call(base + ["scan"])
+        if rc != 0:
+            return rc
+        print("\nReading device info without a key (firmware only, no history):\n")
+        return subprocess.call(base + ["--key-file", "", "info"])
+
+
+def cmd_report(args, cfg: Config) -> int:
+    from . import diagnostics
+    store = _store(cfg)
+    rep = diagnostics.report(store, cfg.tz)
+    if args.json:
+        print(json.dumps(rep, indent=2))
+        return 0
+    print(diagnostics.render(rep))
+    if args.accuracy:
+        res = compare_mod.compare(metrics.nights(store, cfg.tz),
+                                  compare_mod.load_export(args.accuracy))
+        print("\n#### Accuracy against the Oura export\n")
+        print(diagnostics.accuracy_summary(res))
+    return 0
 
 
 def cmd_nights(args, cfg: Config) -> int:
@@ -194,6 +238,14 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser("sync", help="pull new data from the ring over Bluetooth")
     s.set_defaults(fn=cmd_sync)
+
+    s = sub.add_parser("probe", help="read-only check; keeps the ring paired with the Oura app")
+    s.set_defaults(fn=cmd_probe)
+
+    s = sub.add_parser("report", help="counts-only tester report to paste into an issue")
+    s.add_argument("--accuracy", metavar="EXPORT", help="add the compare table for this Oura export")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_report)
 
     for name, fn, helptext in [("nights", cmd_nights, "nightly summaries"),
                                ("activity", cmd_activity, "daily activity")]:

@@ -24,6 +24,29 @@ On an iPhone there's no way to pull the ring's auth key out of the official Oura
 
 So use your membership while you have it. Sync in the Oura app, then request your data export, and save it. That export is your history and your accuracy baseline.
 
+## Paid for Oura and want to keep it?
+
+You can still help without resetting anything:
+
+```sh
+ringlibre probe
+```
+
+It scans for the ring and reads its firmware version without a key. It doesn't install a key, sync history or reset the ring, and your Oura app pairing stays as it is. That's enough to confirm a firmware version is detected and the Bluetooth layer works on your Mac.
+
+The full test needs a ring that isn't on the Oura app. A spare or used Ring 4 works, since Ring 4 and Ring 5 use the same protocol.
+
+## Help test
+
+If you've paired a ring with ring-libre, run this after a few nights and paste the output into a [tester report](../../issues/new?template=tester-report.md):
+
+```sh
+ringlibre report
+ringlibre report --accuracy ~/Downloads/oura-export.zip   # optional
+```
+
+The report lists counts only: which event types your ring sent, how many decoded, and how many nights have each field. No readings, dates, serial number or MAC address.
+
 ## Install (Mac)
 
 ```sh
@@ -89,6 +112,10 @@ The `--client` name comes from your own config file, so it's a policy for agents
 ringlibre audit           # recent requests
 ringlibre audit --verify  # check the hash chain
 ```
+
+## Why not the Oura API?
+
+Members can use Oura's API, but it needs OAuth now, and Oura's API agreement limits feeding that data into AI models. ring-libre stays with data you pull from your own ring, plus your own export for the accuracy check.
 
 ## Checking accuracy
 

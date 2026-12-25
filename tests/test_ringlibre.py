@@ -150,3 +150,14 @@ def test_mcp_server_builds(tmp_path, week, monkeypatch):
     from ringlibre.mcp_server import build_server
     server = build_server("claude", Config(db=str(store.path), tz=TZ))
     assert server is not None
+
+
+def test_report_has_counts_not_readings(week):
+    from ringlibre import diagnostics
+    store, days = week
+    rep = diagnostics.report(store, TZ)
+    assert rep["nights_found"] == len(days)
+    assert rep["field_coverage"]["hrv_avg_ms"] == f"{len(days)}/{len(days)}"
+    text = diagnostics.render(rep) + str(rep)
+    for leak in ["2026-12", "S1", "35.8", "48.0"]:
+        assert leak not in text
