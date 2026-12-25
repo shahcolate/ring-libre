@@ -1,0 +1,252 @@
+"""ringlibre command line."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+from . import compare as compare_mod
+from . import metrics, readout
+from .audit import AuditLog
+from .config import Config, home
+from .grants import CATEGORIES, Grant, GrantStore
+from .store import RingStore
+
+PLIST_LABEL = "ai.shahs.ringlibre.sync"
+
+
+def _store(cfg: Config) -> RingStore:
+    return RingStore(cfg.db)
+
+
+def _print_rows(rows: list[dict], as_json: bool) -> None:
+    if as_json or not rows:
+        print(json.dumps(rows, indent=2))
+        return
+    cols = [c for c in rows[0] if any(r.get(c) is not None for r in rows)]
+    widths = {c: max(len(c), *(len(str(r.get(c, ""))) for r in rows)) for c in cols}
+    print("  ".join(c.ljust(widths[c]) for c in cols))
+    for r in rows:
+        print("  ".join(str("" if r.get(c) is None else r.get(c)).ljust(widths[c]) for c in cols))
+
+
+def cmd_init(args, cfg: Config) -> int:
+    if args.tz:
+        cfg.tz = args.tz
+    if args.oura_bin:
+        cfg.oura_bin = args.oura_bin
+    if args.ring_name:
+        cfg.ring_name = args.ring_name
+    path = cfg.save()
+    print(f"Saved {path}")
+    print(f"Database: {cfg.db}\nKey file: {cfg.key_file}\nRing name: {cfg.ring_name}")
+    return 0
+
+
+def cmd_sync(args, cfg: Config) -> int:
+    binary = shutil.which(cfg.oura_bin) or (cfg.oura_bin if Path(cfg.oura_bin).exists() else None)
+    if not binary:
+        print(f"Can't find the open_oura binary ({cfg.oura_bin}). Run scripts/install.sh, "
+              "or set it with `ringlibre init --oura-bin /path/to/oura`.", file=sys.stderr)
+        return 2
+    if not Path(cfg.key_file).expanduser().exists():
+        print(f"No ring key at {cfg.key_file}. See 'Getting your ring key' in the README "
+              "before syncing.", file=sys.stderr)
+        return 2
+    cmd = [binary, "--name", cfg.ring_name, "--key-file", str(Path(cfg.key_file).expanduser()),
+           "--db", str(Path(cfg.db).expanduser()), "sync"]
+    print("Running:", " ".join(cmd), file=sys.stderr)
+    return subprocess.call(cmd)
+
+
+def cmd_nights(args, cfg: Config) -> int:
+    cutoff = (date.today() - timedelta(days=args.days - 1)).isoformat()
+    rows = [n.as_dict() for n in metrics.nights(_store(cfg), cfg.tz) if n.day >= cutoff]
+    if not args.json:
+        for r in rows:
+            r.pop("start_unix", None)
+            r.pop("end_unix", None)
+    _print_rows(rows, args.json)
+    return 0
+
+
+def cmd_activity(args, cfg: Config) -> int:
+    cutoff = (date.today() - timedelta(days=args.days - 1)).isoformat()
+    rows = [d.as_dict() for d in metrics.days(_store(cfg), cfg.tz) if d.day >= cutoff]
+    _print_rows(rows, args.json)
+    return 0
+
+
+def cmd_readout(args, cfg: Config) -> int:
+    res = readout.build(metrics.nights(_store(cfg), cfg.tz))
+    print(json.dumps(res, indent=2) if args.json else readout.render(res))
+    return 0
+
+
+def cmd_compare(args, cfg: Config) -> int:
+    mapping = {}
+    for m in args.map or []:
+        ours, _, theirs = m.partition("=")
+        if not theirs:
+            print(f"--map needs ours=theirs, got {m!r}", file=sys.stderr)
+            return 2
+        mapping[ours] = theirs
+    res = compare_mod.compare(metrics.nights(_store(cfg), cfg.tz),
+                              compare_mod.load_export(args.export), mapping)
+    print(json.dumps(res, indent=2) if args.json else compare_mod.render(res))
+    return 0
+
+
+def cmd_grant(args, cfg: Config) -> int:
+    metrics_list = [m.strip() for m in args.metrics.split(",") if m.strip()]
+    store = GrantStore(home() / "grants.json")
+    try:
+        store.set(args.client, Grant(metrics_list, args.days, args.expires))
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
+    print(f"{args.client} can read {', '.join(metrics_list)} for the last {args.days} days"
+          + (f", until {args.expires}." if args.expires else "."))
+    return 0
+
+
+def cmd_revoke(args, cfg: Config) -> int:
+    ok = GrantStore(home() / "grants.json").revoke(args.client)
+    print(f"Revoked {args.client}." if ok else f"{args.client} had no grant.")
+    return 0
+
+
+def cmd_grants(args, cfg: Config) -> int:
+    grants = GrantStore(home() / "grants.json").all()
+    if not grants:
+        print("No grants. Agents can't read anything yet.")
+    for name, g in grants.items():
+        state = "active" if g.is_active() else "expired"
+        print(f"{name}: {', '.join(g.metrics)} | {g.max_days} days | "
+              f"expires {g.expires or 'never'} | {state}")
+    print(f"\nCategories: {', '.join(CATEGORIES)}")
+    return 0
+
+
+def cmd_audit(args, cfg: Config) -> int:
+    log = AuditLog(home() / "audit.jsonl")
+    if args.verify:
+        ok, _, msg = log.verify()
+        print(msg)
+        return 0 if ok else 1
+    for e in log.tail(args.n):
+        from datetime import datetime
+        when = datetime.fromtimestamp(e["ts"]).strftime("%Y-%m-%d %H:%M")
+        extra = f" rows={e['rows']}" if e.get("rows") is not None else ""
+        why = f" ({e['reason']})" if e.get("reason") else ""
+        print(f"{when}  {e['client']:<12} {e['tool']:<16} {e['decision']}{why}{extra}")
+    return 0
+
+
+def cmd_mcp(args, cfg: Config) -> int:
+    from .mcp_server import run
+    run(args.client)
+    return 0
+
+
+def cmd_schedule(args, cfg: Config) -> int:
+    exe = shutil.which("ringlibre") or sys.argv[0]
+    logdir = home()
+    plist = f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>{PLIST_LABEL}</string>
+  <key>ProgramArguments</key>
+  <array><string>{exe}</string><string>sync</string></array>
+  <key>StartInterval</key><integer>{args.hours * 3600}</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>{logdir}/sync.log</string>
+  <key>StandardErrorPath</key><string>{logdir}/sync.log</string>
+</dict>
+</plist>
+"""
+    if not args.install:
+        print(plist)
+        return 0
+    dest = Path("~/Library/LaunchAgents").expanduser() / f"{PLIST_LABEL}.plist"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(plist)
+    print(f"Wrote {dest}\nStart it with: launchctl load {dest}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="ringlibre",
+                                description="Your Oura ring data, on your machine, on your terms.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("init", help="write config.json")
+    s.add_argument("--tz", help="IANA time zone, e.g. America/Los_Angeles")
+    s.add_argument("--oura-bin", help="path to open_oura's `oura` binary")
+    s.add_argument("--ring-name", help='Bluetooth name filter (default "Oura Ring 5")')
+    s.set_defaults(fn=cmd_init)
+
+    s = sub.add_parser("sync", help="pull new data from the ring over Bluetooth")
+    s.set_defaults(fn=cmd_sync)
+
+    for name, fn, helptext in [("nights", cmd_nights, "nightly summaries"),
+                               ("activity", cmd_activity, "daily activity")]:
+        s = sub.add_parser(name, help=helptext)
+        s.add_argument("--days", type=int, default=7)
+        s.add_argument("--json", action="store_true")
+        s.set_defaults(fn=fn)
+
+    s = sub.add_parser("readout", help="last night against your baseline")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_readout)
+
+    s = sub.add_parser("compare", help="check accuracy against your official Oura export")
+    s.add_argument("export", help="export file (.csv, .json, .zip) or folder")
+    s.add_argument("--map", action="append", metavar="OURS=THEIRS")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_compare)
+
+    s = sub.add_parser("grant", help="let an agent read some metrics")
+    s.add_argument("client")
+    s.add_argument("--metrics", required=True, help=f"comma list from: {', '.join(CATEGORIES)}")
+    s.add_argument("--days", type=int, default=30, help="how far back it can look")
+    s.add_argument("--expires", help="last day the grant works, YYYY-MM-DD")
+    s.set_defaults(fn=cmd_grant)
+
+    s = sub.add_parser("revoke", help="remove an agent's grant")
+    s.add_argument("client")
+    s.set_defaults(fn=cmd_revoke)
+
+    s = sub.add_parser("grants", help="list grants")
+    s.set_defaults(fn=cmd_grants)
+
+    s = sub.add_parser("audit", help="show or verify the agent access log")
+    s.add_argument("-n", type=int, default=20)
+    s.add_argument("--verify", action="store_true")
+    s.set_defaults(fn=cmd_audit)
+
+    s = sub.add_parser("mcp", help="run the MCP server for one client")
+    s.add_argument("--client", required=True)
+    s.set_defaults(fn=cmd_mcp)
+
+    s = sub.add_parser("schedule", help="macOS LaunchAgent for background sync")
+    s.add_argument("--hours", type=int, default=4)
+    s.add_argument("--install", action="store_true")
+    s.set_defaults(fn=cmd_schedule)
+
+    args = p.parse_args(argv)
+    try:
+        return args.fn(args, Config.load())
+    except FileNotFoundError as e:
+        print(e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

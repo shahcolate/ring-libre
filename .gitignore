@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.venv/
+build/
+dist/
+
+# never commit ring data or keys
+*.db
+*.db-*
+*.key
+*.hex
+audit.jsonl
+grants.json
+config.json
+exports/
