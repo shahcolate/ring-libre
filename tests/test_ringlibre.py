@@ -161,3 +161,62 @@ def test_report_has_counts_not_readings(week):
     text = diagnostics.render(rep) + str(rep)
     for leak in ["2026-12", "S1", "35.8", "48.0"]:
         assert leak not in text
+
+
+def test_forget_deletes_range_and_keeps_anchors(tmp_path, week, monkeypatch):
+    import sqlite3
+    from ringlibre import privacy
+    from ringlibre.config import Config
+    monkeypatch.setenv("RING_LIBRE_HOME", str(tmp_path))
+    store, days = week
+    cfg = Config(db=str(store.path), tz=TZ)
+    before = len(metrics.nights(RingStore(store.path), TZ))
+    # the night ending days[2] starts the evening before
+    d = date.fromisoformat(days[2])
+    n = privacy.forget(cfg, d - timedelta(days=1), d)
+    assert n > 0
+    after = metrics.nights(RingStore(store.path), TZ)
+    assert days[2] not in [x.day for x in after] and len(after) < before
+    conn = sqlite3.connect(store.path)
+    assert conn.execute("SELECT COUNT(*) FROM events WHERE tag = 66").fetchone()[0] == 1
+    assert AuditLog(tmp_path / "audit.jsonl").tail()[-1]["tool"] == "forget"
+
+
+def test_export_round_trip_encrypted(tmp_path, week, monkeypatch):
+    from ringlibre import privacy
+    from ringlibre.config import Config
+    monkeypatch.setenv("RING_LIBRE_HOME", str(tmp_path))
+    store, days = week
+    cfg = Config(db=str(store.path), tz=TZ)
+    out = tmp_path / "x.rlx"
+    res = privacy.export(cfg, out, "correct horse battery")
+    blob = out.read_bytes()
+    assert blob[:4] == b"RLX1" and b"hrv_event" not in blob
+    doc = json.loads(privacy.decrypt(blob, "correct horse battery"))
+    assert len(doc["nights"]) == len(days) and doc["events"]
+    with pytest.raises(ValueError):
+        privacy.decrypt(blob, "wrong passphrase!!")
+    assert oct(out.stat().st_mode & 0o777) == "0o600"
+
+
+def test_revoke_all_and_doctor(tmp_path, monkeypatch, week):
+    from ringlibre import privacy
+    from ringlibre.config import Config
+    monkeypatch.setenv("RING_LIBRE_HOME", str(tmp_path))
+    gs = GrantStore(tmp_path / "grants.json")
+    gs.set("claude", Grant(["hrv"]))
+    gs.set("cursor", Grant(["sleep"], expires="2030-01-01"))
+    store, _ = week
+    checks = {c.name: c for c in privacy.doctor(Config(db=str(store.path), key_file=str(tmp_path / "k"), tz=TZ))}
+    assert checks["Agent grants expire"].ok is False
+    assert checks["Sends nothing"].ok is True
+    assert sorted(privacy.revoke_all()) == ["claude", "cursor"]
+    assert gs.all() == {}
+
+
+def test_ring5_finish_decoding():
+    from ringlibre.store import ring5_finish
+    assert ring5_finish("2.1.0", bytes([0] * 8 + [2])) == "Gold"
+    assert ring5_finish("2.1.0", bytes([0] * 8 + [9])) is None
+    assert ring5_finish("1.9.0", bytes([0] * 8 + [2])) is None
+    assert ring5_finish("2.1.0", None) is None

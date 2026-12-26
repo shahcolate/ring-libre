@@ -81,6 +81,38 @@ ringlibre schedule --install && launchctl load ~/Library/LaunchAgents/ai.shahs.r
 
 The ring holds only about three days of data, so let the scheduled sync run, or sync at least once a day.
 
+## Privacy
+
+ring-libre sends nothing over the network. There's no account, no analytics and no crash reporting. The ring talks to your Mac over Bluetooth through open_oura, and the MCP server talks only to the agent process that started it.
+
+```sh
+ringlibre doctor                          # privacy check, explained below
+ringlibre export ~/ring.rlx --encrypt     # everything in one file, locked with a passphrase
+ringlibre decrypt ~/ring.rlx ~/ring.json  # open it again
+ringlibre forget 2026-12-20 2026-12-22    # dry run: says how much would be deleted
+ringlibre forget 2026-12-20 2026-12-22 --yes
+ringlibre revoke --all                    # cut off every agent at once
+```
+
+`doctor` checks that FileVault is on, that the ring-libre folder, database and key are readable only by you, that nothing sits inside iCloud Drive, Dropbox, Google Drive or OneDrive, that the access log hasn't been edited, and that every agent grant has an end date.
+
+`export` writes nights, days, every raw event, your grants and the access log. With `--encrypt` the file is AES-256-GCM with a key derived from your passphrase by scrypt. `forget` deletes every reading in the range, in your local time, then compacts the database so the rows don't linger. It keeps the clock anchors, which hold no readings and are needed to date later events. Export, forget and revoke-all are written to the access log as your own actions.
+
+Coming with the iPhone app: Face ID lock.
+
+## How it compares with Oura's app
+
+| | Oura app | ring-libre |
+| --- | --- | --- |
+| Cost | About $70 a year after the first month ([PhoneArena](https://www.phonearena.com/news/an-ai-assisted-app-just-broke-ouras-70year-paywall_id180733)) | Free, open source |
+| Where data lives | Uploaded to Oura's cloud ([Mozilla](https://www.mozillafoundation.org/en/privacynotincluded/oura-ring/)) | Your own devices |
+| Your raw data | Export request that can take several days ([Mozilla](https://www.mozillafoundation.org/en/nothing-personal/oura-ring-privacy-review/)) | Your own SQLite file, any time |
+| API access | Needs an active membership on Gen3 and later ([Oura](https://support.ouraring.com/hc/en-us/articles/4415266939155)) | Built in, no fee |
+| AI agents | Oura's API agreement restricts AI processing ([Terra](https://tryterra.co/blog/oura-api-ai-apps-access-permissions-commercial-restrictions)) | Per-agent grants, every read logged |
+| Setup | Pair in the app | One-time factory reset, then pair |
+| Readiness and sleep scores, sleep stages | Yes | Not yet |
+| Women's health features | Yes | No |
+
 ## Letting an agent in
 
 ```sh
@@ -104,7 +136,7 @@ Add the server to Claude Desktop (`~/Library/Application Support/Claude/claude_d
 }
 ```
 
-Tools: `permissions`, `nights`, `activity`, `morning_readout`, `sync_status`. Fields outside the grant are removed before they leave the process, and `days` is capped at the grant's limit.
+Tools: `permissions`, `nights`, `activity`, `morning_readout`, `sync_status` (which also reports your ring's finish when it's a Ring 5). Fields outside the grant are removed before they leave the process, and `days` is capped at the grant's limit.
 
 The `--client` name comes from your own config file, so it's a policy for agents you set up yourself. It doesn't protect you from malware that's already running as your user.
 

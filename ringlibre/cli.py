@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -108,6 +109,63 @@ def cmd_report(args, cfg: Config) -> int:
     return 0
 
 
+def cmd_doctor(args, cfg: Config) -> int:
+    from . import privacy
+    checks = privacy.doctor(cfg)
+    print(privacy.render_doctor(checks))
+    return 1 if any(c.ok is False for c in checks) else 0
+
+
+def cmd_export(args, cfg: Config) -> int:
+    from . import privacy
+    passphrase = None
+    if args.encrypt:
+        import getpass
+        passphrase = getpass.getpass("Passphrase for the export: ")
+        if len(passphrase) < 10:
+            print("Use a passphrase of at least 10 characters.", file=sys.stderr)
+            return 2
+        if getpass.getpass("Same passphrase again: ") != passphrase:
+            print("The passphrases didn't match.", file=sys.stderr)
+            return 2
+    res = privacy.export(cfg, Path(args.out), passphrase)
+    lock = "encrypted, " if res["encrypted"] else ""
+    print(f"Wrote {res['path']} ({lock}{res['nights']} nights, {res['events']} events).")
+    return 0
+
+
+def cmd_decrypt(args, cfg: Config) -> int:
+    from . import privacy
+    import getpass
+    try:
+        raw = privacy.decrypt(Path(args.file).expanduser().read_bytes(), getpass.getpass("Passphrase: "))
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 1
+    out = Path(args.out).expanduser()
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(raw)
+    print(f"Wrote {out}")
+    return 0
+
+
+def cmd_forget(args, cfg: Config) -> int:
+    from . import privacy
+    start, end = date.fromisoformat(args.start), date.fromisoformat(args.end or args.start)
+    n = privacy.forget(cfg, start, end, dry_run=True)
+    if n == 0:
+        print("Nothing stored in that range.")
+        return 0
+    if not args.yes:
+        print(f"This permanently deletes {n} events from {start} to {end}. "
+              "Run again with --yes to delete them.")
+        return 1
+    privacy.forget(cfg, start, end)
+    print(f"Deleted {n} events from {start} to {end}. Back up or export first if you might want them.")
+    return 0
+
+
 def cmd_nights(args, cfg: Config) -> int:
     cutoff = (date.today() - timedelta(days=args.days - 1)).isoformat()
     rows = [n.as_dict() for n in metrics.nights(_store(cfg), cfg.tz) if n.day >= cutoff]
@@ -160,6 +218,14 @@ def cmd_grant(args, cfg: Config) -> int:
 
 
 def cmd_revoke(args, cfg: Config) -> int:
+    if args.all:
+        from . import privacy
+        names = privacy.revoke_all()
+        print(f"Revoked {', '.join(names)}." if names else "No agent had access.")
+        return 0
+    if not args.client:
+        print("Name a client, or use --all.", file=sys.stderr)
+        return 2
     ok = GrantStore(home() / "grants.json").revoke(args.client)
     print(f"Revoked {args.client}." if ok else f"{args.client} had no grant.")
     return 0
@@ -271,9 +337,29 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--expires", help="last day the grant works, YYYY-MM-DD")
     s.set_defaults(fn=cmd_grant)
 
-    s = sub.add_parser("revoke", help="remove an agent's grant")
-    s.add_argument("client")
+    s = sub.add_parser("revoke", help="remove an agent's grant, or every grant with --all")
+    s.add_argument("client", nargs="?")
+    s.add_argument("--all", action="store_true")
     s.set_defaults(fn=cmd_revoke)
+
+    s = sub.add_parser("doctor", help="check that your data is private on this Mac")
+    s.set_defaults(fn=cmd_doctor)
+
+    s = sub.add_parser("export", help="write everything to one file you own")
+    s.add_argument("out")
+    s.add_argument("--encrypt", action="store_true", help="lock it with a passphrase")
+    s.set_defaults(fn=cmd_export)
+
+    s = sub.add_parser("decrypt", help="open an encrypted export")
+    s.add_argument("file")
+    s.add_argument("out")
+    s.set_defaults(fn=cmd_decrypt)
+
+    s = sub.add_parser("forget", help="permanently delete readings in a date range")
+    s.add_argument("start", help="YYYY-MM-DD")
+    s.add_argument("end", nargs="?", help="YYYY-MM-DD, inclusive (default: same day)")
+    s.add_argument("--yes", action="store_true")
+    s.set_defaults(fn=cmd_forget)
 
     s = sub.add_parser("grants", help="list grants")
     s.set_defaults(fn=cmd_grants)

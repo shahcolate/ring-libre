@@ -77,16 +77,30 @@ class RingStore:
         wanted = set(tags)
         return [e for e in evs if e.tag in wanted]
 
-    def _load(self) -> tuple[list[Event], RingClock]:
-        wanted = METRIC_TAGS | ANCHOR_TAGS | {TAG_RING_START}
-        placeholders = ",".join("?" * len(wanted))
+    def all_dated(self) -> list[Event]:
+        """Every event of every type that has a wall-clock time, uncached.
+
+        Used by export and forget, which must cover all event types, not only
+        the ones the metric layer reads. Clock anchors and boot records are
+        not included: they hold no readings."""
+        return self._load(all_tags=True)[0]
+
+    def _load(self, all_tags: bool = False) -> tuple[list[Event], RingClock]:
         with self._connect() as conn:
             src = self._source(conn)
-            rows = conn.execute(
-                f"SELECT id, tag, name, ring_timestamp, decoded_json FROM {src} "
-                f"WHERE tag IN ({placeholders}) ORDER BY captured_unix, id",
-                sorted(wanted),
-            ).fetchall()
+            if all_tags:
+                rows = conn.execute(
+                    f"SELECT id, tag, name, ring_timestamp, decoded_json FROM {src} "
+                    f"ORDER BY captured_unix, id"
+                ).fetchall()
+            else:
+                wanted = METRIC_TAGS | ANCHOR_TAGS | {TAG_RING_START}
+                placeholders = ",".join("?" * len(wanted))
+                rows = conn.execute(
+                    f"SELECT id, tag, name, ring_timestamp, decoded_json FROM {src} "
+                    f"WHERE tag IN ({placeholders}) ORDER BY captured_unix, id",
+                    sorted(wanted),
+                ).fetchall()
 
         clock = RingClock()
         pending: list[tuple[sqlite3.Row, int, dict]] = []
@@ -102,7 +116,7 @@ class RingStore:
                 if isinstance(unix_time, (int, float)):
                     clock.add_anchor(seg, row["ring_timestamp"], float(unix_time))
                 continue
-            if data:
+            if data or all_tags:
                 pending.append((row, seg, data))
 
         out: list[Event] = []
@@ -133,15 +147,32 @@ class RingStore:
                 pass
             try:
                 row = conn.execute(
-                    "SELECT firmware, api_version FROM device ORDER BY updated_unix DESC LIMIT 1"
+                    "SELECT firmware, api_version, product_code FROM device "
+                    "ORDER BY updated_unix DESC LIMIT 1"
                 ).fetchone()
                 if row:
                     status["firmware"] = row["firmware"]
                     status["api_version"] = row["api_version"]
+                    finish = ring5_finish(row["api_version"], row["product_code"])
+                    if finish:
+                        status["finish"] = finish
             except sqlite3.Error:
                 pass
             status["event_count"] = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
         return status
+
+
+# Ring 5 colour codes, from open_oura's device.rs (product code byte 8).
+RING5_FINISHES = {1: "Silver", 2: "Gold", 3: "Deep Rose", 4: "Black", 5: "Stealth", 6: "Brushed Silver"}
+
+
+def ring5_finish(api_version: str | None, product_code: bytes | None) -> str | None:
+    """The ring's finish as it reports it. Ring 5 only, matched by device API 2.1.x;
+    other models return None rather than a guess."""
+    if not api_version or not str(api_version).startswith("2.1") or not product_code:
+        return None
+    code = bytes(product_code)
+    return RING5_FINISHES.get(code[8]) if len(code) >= 9 else None
 
 
 def _parse(raw: str | None) -> dict:

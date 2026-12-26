@@ -9,7 +9,7 @@ description = "Read your own Oura Ring data locally and share it with AI agents 
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-dependencies = ["mcp>=2.4,<3"]
+dependencies = ["mcp>=2.4,<3", "cryptography>=42"]
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
