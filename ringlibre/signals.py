@@ -117,3 +117,25 @@ def detect(nights: list[Night]) -> list[Signal]:
             0, "hrv"))
     order = {"watch": 0, "notice": 1, "calm": 2}
     return sorted(out, key=lambda s: order[s.level])
+
+
+def history(nights: list[Night], days: int = 30) -> list[dict]:
+    """Signals that showed up over the last `days` nights and have since ended,
+    newest first, each with the first and last day it was showing."""
+    spans: dict[str, dict] = {}
+    done: list[dict] = []
+    start = max(MIN_BASELINE + 1, len(nights) - days)
+    for end in range(start, len(nights) + 1):
+        day = nights[end - 1].day
+        found = {s.kind: s for s in detect(nights[:end]) if s.kind != "steady"}
+        for kind in list(spans):
+            if kind not in found:
+                done.append(spans.pop(kind))
+        for kind, s in found.items():
+            if kind in spans:
+                spans[kind]["to"] = day
+                if s.level == "watch":
+                    spans[kind].update(level="watch", title=s.title, detail=s.detail)
+            else:
+                spans[kind] = {**s.as_dict(), "from": day, "to": day}
+    return sorted(done, key=lambda s: s["to"], reverse=True)

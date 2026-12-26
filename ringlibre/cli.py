@@ -233,6 +233,29 @@ def cmd_ask(args, cfg: Config) -> int:
     return 0
 
 
+def cmd_serve(args, cfg: Config) -> int:
+    from . import serve
+    origins = set(args.allow_origin or [])
+    if not origins:
+        print("Add the address of your web app: --allow-origin https://your-site.netlify.app", file=sys.stderr)
+        return 2
+    token = serve.get_or_create_token(rotate=args.new_token)
+    g = GrantStore(home() / "grants.json").get(serve.CLIENT)
+    if g is None:
+        print("The web app has no grant yet, so it will show nothing. Run, for example:\n"
+              "  ringlibre grant web --metrics sleep,heart_rate,hrv,temperature,breathing,activity,device "
+              "--days 60 --expires 2027-06-30", file=sys.stderr)
+    srv = serve.make_server(cfg, args.port, origins, token)
+    print(f"Serving on http://127.0.0.1:{args.port} for {', '.join(sorted(origins))}")
+    print(f"Token (paste into the web app once): {token}")
+    print(f"To reach it from your phone: tailscale serve --bg {args.port}")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def cmd_signals(args, cfg: Config) -> int:
     from . import signals
     found = signals.detect(metrics.nights(_store(cfg), cfg.tz))
@@ -398,6 +421,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("question", nargs="+")
     s.add_argument("--model")
     s.set_defaults(fn=cmd_ask)
+
+    s = sub.add_parser("serve", help="read-only API for your own copy of the web app")
+    s.add_argument("--allow-origin", action="append", metavar="URL")
+    s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--new-token", action="store_true", help="replace the token, signing out every browser")
+    s.set_defaults(fn=cmd_serve)
 
     s = sub.add_parser("signals", help="patterns this week against your baseline")
     s.add_argument("--json", action="store_true")

@@ -108,6 +108,16 @@ class Gate:
                           sorted(set(grant.metrics) & needs), len(rows))
         return rows
 
+    def signal_history(self) -> list[dict]:
+        needs = {"hrv", "heart_rate", "temperature", "breathing"}
+        grant = self._grant("signal_history", {}, needs)
+        _, cutoff = self._window(grant, signals.BASELINE + 30)
+        rows = [h for h in signals.history([n for n in metrics.nights(self.store, self.tz) if n.day >= cutoff])
+                if h["metric"] in grant.metrics]
+        self.audit.record(self.client, "signal_history", {}, "allowed",
+                          sorted(set(grant.metrics) & needs), len(rows))
+        return rows
+
     def sync_status(self) -> dict:
         self._grant("sync_status", {}, {"device"})
         status = self.store.sync_status()

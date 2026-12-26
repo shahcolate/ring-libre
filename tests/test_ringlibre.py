@@ -191,7 +191,7 @@ def test_export_round_trip_encrypted(tmp_path, week, monkeypatch):
     out = tmp_path / "x.rlx"
     res = privacy.export(cfg, out, "correct horse battery")
     blob = out.read_bytes()
-    assert blob[:4] == b"RLX1" and b"hrv_event" not in blob
+    assert blob[:4] == b"RLX2" and b"hrv_event" not in blob
     doc = json.loads(privacy.decrypt(blob, "correct horse battery"))
     assert len(doc["nights"]) == len(days) and doc["events"]
     with pytest.raises(ValueError):
@@ -307,3 +307,31 @@ def test_ask_needs_key_for_cloud(tmp_path, week, monkeypatch):
     gate, _ = _gate(tmp_path, store, Grant(["sleep"]))
     with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
         ask.ask("anthropic", "hi", gate, post=lambda *a: {})
+
+
+def test_serve_requires_token_and_allowed_origin(tmp_path, week, monkeypatch):
+    import threading, urllib.request, urllib.error
+    from ringlibre import serve
+    from ringlibre.config import Config
+    monkeypatch.setenv("RING_LIBRE_HOME", str(tmp_path))
+    store, _ = week
+    GrantStore(tmp_path / "grants.json").set("web", Grant(["sleep", "hrv"], max_days=400))
+    srv = serve.make_server(Config(db=str(store.path), tz=TZ), 0, {"https://me.example"}, "tok")
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    def get(headers):
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/snapshot", headers=headers)
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, dict(r.headers), json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, dict(e.headers), json.loads(e.read())
+    try:
+        assert get({})[0] == 401
+        assert get({"Authorization": "Bearer tok", "Origin": "https://evil.example"})[0] == 403
+        code, headers, body = get({"Authorization": "Bearer tok", "Origin": "https://me.example"})
+        assert code == 200 and headers["Access-Control-Allow-Origin"] == "https://me.example"
+        assert body["nights"] and "hr_lowest" not in body["nights"][0]
+        assert body["days"] is None
+    finally:
+        srv.shutdown()

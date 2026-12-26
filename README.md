@@ -35,6 +35,28 @@ Your data, your choice. Each AI gets its own grant (which metrics, how far back,
 
 `connect` backs up the app's config file, adds ring-libre, and creates a grant for sleep, heart rate, HRV and skin temperature over 30 days that ends in 90 days. Change that with `--metrics`, `--days` and `--expires`. `ringlibre disconnect <app>` removes both. ring-libre never stores API keys; `ask` reads them from your shell.
 
+## Use it on your iPhone (or any phone)
+
+The `web/` folder is a phone app you open in the browser and add to your Home Screen. It's static files only: no server, no database, no analytics, and no requests to anyone but your own Mac. Host your own copy anywhere, so you decide who runs it.
+
+[![Deploy to Netlify](https://www.netlify.com/img/deploy/button.svg)](https://app.netlify.com/start/deploy?repository=https://github.com/shahcolate/ring-libre)
+
+Or from your clone: `npx netlify-cli deploy --prod --dir web`. Any static host works too (Cloudflare Pages, GitHub Pages, your own server).
+
+Your copy gets its data one of three ways:
+
+1. **Live from your Mac.** On the Mac that syncs your ring:
+   ```sh
+   ringlibre grant web --metrics sleep,heart_rate,hrv,temperature,breathing,activity,device --days 60 --expires 2027-06-30
+   ringlibre serve --allow-origin https://your-copy.netlify.app
+   tailscale serve --bg 8765
+   ```
+   `serve` listens on your Mac only, answers only your web app's address, needs the token it prints, and is read-only. Tailscale gives the Mac a private HTTPS address that only your own devices can reach. Paste that address and the token into the app once.
+2. **From an export file.** `ringlibre export ~/ring.rlx --encrypt`, then open the file in the app. It's decrypted in the browser with your passphrase and never uploaded.
+3. **Demo data**, to try it.
+
+Nothing is kept in the browser unless you turn on "Remember on this device", and "Forget everything on this device" clears it. The ring still syncs through your Mac, so keep the Mac in Bluetooth range at least every couple of days.
+
 ## Signals
 
 `ringlibre signals` (and the `signals` MCP tool) looks at the last 7 nights against your own 4-week baseline: HRV lower than usual, resting heart rate running high, skin temperature staying warm, breathing higher at night. They're patterns, not diagnoses, and they only use what the ring measures. Signals start once there are 8 nights on record.

@@ -116,26 +116,35 @@ def render_doctor(checks: list[Check]) -> str:
 
 # ---------------------------------------------------------------- export
 
-MAGIC = b"RLX1"
+MAGIC = b"RLX2"          # PBKDF2-SHA256 + AES-256-GCM, so a browser can open it with WebCrypto
+LEGACY = b"RLX1"         # scrypt + AES-256-GCM, still readable here
+PBKDF2_ITERATIONS = 600_000
+
+
+def _pbkdf2(passphrase: str, salt: bytes) -> bytes:
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+    return PBKDF2HMAC(hashes.SHA256(), 32, salt, PBKDF2_ITERATIONS).derive(passphrase.encode())
 
 
 def _encrypt(data: bytes, passphrase: str) -> bytes:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
     salt, nonce = os.urandom(16), os.urandom(12)
-    key = Scrypt(salt=salt, length=32, n=2**15, r=8, p=1).derive(passphrase.encode())
-    return MAGIC + salt + nonce + AESGCM(key).encrypt(nonce, data, MAGIC)
+    return MAGIC + salt + nonce + AESGCM(_pbkdf2(passphrase, salt)).encrypt(nonce, data, MAGIC)
 
 
 def decrypt(blob: bytes, passphrase: str) -> bytes:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
-    if blob[:4] != MAGIC:
+    head, salt, nonce, body = blob[:4], blob[4:20], blob[20:32], blob[32:]
+    if head == MAGIC:
+        key = _pbkdf2(passphrase, salt)
+    elif head == LEGACY:
+        from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+        key = Scrypt(salt=salt, length=32, n=2**15, r=8, p=1).derive(passphrase.encode())
+    else:
         raise ValueError("Not a ring-libre encrypted export.")
-    salt, nonce, body = blob[4:20], blob[20:32], blob[32:]
-    key = Scrypt(salt=salt, length=32, n=2**15, r=8, p=1).derive(passphrase.encode())
     try:
-        return AESGCM(key).decrypt(nonce, body, MAGIC)
+        return AESGCM(key).decrypt(nonce, body, head)
     except Exception as e:
         raise ValueError("Wrong passphrase, or the file was changed.") from e
 
