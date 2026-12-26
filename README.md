@@ -242,7 +242,7 @@ Ring 4 and Ring 5 on macOS today. open_oura supports other platforms and older r
 <details>
 <summary><b>Is this legal?</b></summary>
 
-ring-libre reads data from a ring you own, for your own use, through an independent open-source implementation of its Bluetooth protocol. It doesn't use Oura's servers, app code or API. This isn't legal advice; check what applies where you live.
+See [Legal](#legal). In short: it's interoperability software for a device you own, it uses nothing of Oura's, and it isn't legal advice.
 </details>
 
 <details>
@@ -288,8 +288,16 @@ Tester reports help most right now. After a few nights, run `ringlibre report` a
 
 The Bluetooth protocol work is [open_oura](https://github.com/Th0rgal/open_oura) by Thomas Marchand. [Open Health](https://github.com/Th0rgal/open_health) builds an iOS app on the same core. The Cracked Oura projects and their Ring 5 forks showed the way first.
 
+## Legal
+
+This project builds on an independent, reverse-engineered implementation of a Bluetooth protocol so you can read your own device with software you choose. That's interoperability work, the kind 17 U.S.C. § 1201(f) and the DMCA Section 1201 exemptions address. ring-libre doesn't copy Oura's app or firmware, doesn't touch Oura's servers or API, and doesn't break Oura's pairing key. It factory-resets your ring and pairs a key you generate yourself. You own the ring. You own the readings on it.
+
+This isn't legal advice, and the rules differ by country. Use ring-libre only with a ring you own.
+
+ring-libre is not a medical device. Its numbers are estimates for personal use, not for diagnosing or treating anything.
+
+ring-libre is an independent project. It isn't affiliated with, endorsed by or sponsored by Oura Health Oy. Oura and Oura Ring are trademarks of their owner.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
-
-ring-libre is an independent project. It isn't affiliated with, endorsed by or sponsored by Oura Health Oy. Oura and Oura Ring are trademarks of their owner. Use it only with your own ring. Nothing here is medical advice.
