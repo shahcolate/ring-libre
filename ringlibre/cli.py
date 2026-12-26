@@ -256,6 +256,42 @@ def cmd_serve(args, cfg: Config) -> int:
     return 0
 
 
+def cmd_handback(args, cfg: Config) -> int:
+    """Get ready to return the ring to the Oura app without losing anything."""
+    from . import privacy
+    print("1. Final sync, so nothing is left only on the ring.")
+    rc = cmd_sync(args, cfg)
+    if rc != 0:
+        print("Sync didn't finish. Fix that before resetting: anything still on the ring would be lost.",
+              file=sys.stderr)
+        return rc
+    out = Path(args.out).expanduser()
+    print(f"\n2. Exporting everything to {out}.")
+    passphrase = None
+    if args.encrypt:
+        import getpass
+        passphrase = getpass.getpass("Passphrase for the export: ")
+        if getpass.getpass("Same passphrase again: ") != passphrase:
+            print("The passphrases didn't match.", file=sys.stderr)
+            return 2
+    res = privacy.export(cfg, out, passphrase)
+    print(f"   {res['nights']} nights and {res['events']} events saved.")
+    print(f"""
+3. Reset the ring and set it up in the Oura app:
+   - On the charger: follow Oura's factory reset steps, or run
+     {cfg.oura_bin} --key-file {cfg.key_file} factory-reset --yes
+   - Then open the Oura app and choose Set up a new ring, signed in to your usual account.
+
+Your ring-libre history stays on this Mac and in {out}. Oura can't import it, so those
+nights won't show in the Oura app. ring-libre can still show them, and Claude can still
+read them if you've granted it.
+
+To come back later: reset the ring again and pair with the same key file, so the
+history stays with the same device:
+   {cfg.oura_bin} --key-file {cfg.key_file} --name "" pair""")
+    return 0
+
+
 def cmd_signals(args, cfg: Config) -> int:
     from . import signals
     found = signals.detect(metrics.nights(_store(cfg), cfg.tz))
@@ -427,6 +463,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--new-token", action="store_true", help="replace the token, signing out every browser")
     s.set_defaults(fn=cmd_serve)
+
+    s = sub.add_parser("handback", help="final sync and export before returning the ring to the Oura app")
+    s.add_argument("--out", default="~/ring-libre-handback.rlx")
+    s.add_argument("--encrypt", action="store_true")
+    s.set_defaults(fn=cmd_handback)
 
     s = sub.add_parser("signals", help="patterns this week against your baseline")
     s.add_argument("--json", action="store_true")

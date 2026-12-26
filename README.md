@@ -228,6 +228,20 @@ Not on the same ring at the same time. Pairing ring-libre replaces Oura's key. Y
 </details>
 
 <details>
+<summary><b>Can I go back to the Oura app later, and keep my data?</b></summary>
+
+Yes. Run `ringlibre handback --encrypt`. It does a final sync so nothing is left only on the ring, exports everything to one file, and prints the last two steps: factory reset the ring, then choose **Set up a new ring** in the Oura app, signed in to your usual account.
+
+What happens to your data:
+
+- **Nights from before you switched** are still in your Oura account.
+- **Nights recorded with ring-libre** stay on your Mac and in the export. Oura can't import them, so they won't appear in the Oura app, but ring-libre can still show them and your AI can still read them.
+- **Anything not yet synced** is erased by the reset, which is why `handback` syncs first and stops if the sync fails.
+
+To switch back to ring-libre again, reset the ring and pair with the same key file so your history stays with the same device.
+</details>
+
+<details>
 <summary><b>Does it work on iPhone?</b></summary>
 
 Yes, through the web app, with your Mac doing the Bluetooth sync. A native iPhone app that syncs directly is on the roadmap.
@@ -267,6 +281,7 @@ It can. The protocol is reverse-engineered, so a change on Oura's side can break
 | `ringlibre compare <export>` | Accuracy against the Oura export |
 | `ringlibre report [--accuracy <export>]` | Counts-only tester report |
 | `ringlibre schedule [--install]` | Background sync on macOS |
+| `ringlibre handback [--encrypt]` | Final sync and export before returning the ring to the Oura app |
 
 ## Roadmap
 
