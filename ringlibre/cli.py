@@ -190,6 +190,63 @@ def cmd_readout(args, cfg: Config) -> int:
     return 0
 
 
+def cmd_connect(args, cfg: Config) -> int:
+    from . import connect
+    if args.app not in connect.APPS:
+        print("Choose one of: " + ", ".join(connect.APPS), file=sys.stderr)
+        return 2
+    metrics_list = [m.strip() for m in (args.metrics or ",".join(connect.DEFAULT_METRICS)).split(",") if m.strip()]
+    try:
+        for line in connect.connect(args.app, metrics_list, args.days, args.expires, args.dry_run):
+            print(line)
+    except (ValueError, json.JSONDecodeError) as e:
+        print(f"Couldn't update the app's settings: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def cmd_disconnect(args, cfg: Config) -> int:
+    from . import connect
+    if args.app not in connect.APPS:
+        print("Choose one of: " + ", ".join(connect.APPS), file=sys.stderr)
+        return 2
+    for line in connect.disconnect(args.app):
+        print(line)
+    return 0
+
+
+def cmd_ask(args, cfg: Config) -> int:
+    from . import ask
+    from .access import AccessDenied, Gate
+    client = f"api-{args.provider}"
+    gate = Gate(client, _store(cfg), GrantStore(home() / "grants.json"), AuditLog(home() / "audit.jsonl"), cfg.tz)
+    where = "on this Mac" if args.provider in ask.LOCAL else f"to {args.provider}"
+    print(f"Sending only what {client} is granted, {where}.\n", file=sys.stderr)
+    try:
+        print(ask.ask(args.provider, " ".join(args.question), gate, args.model))
+    except (ValueError, AccessDenied) as e:
+        print(e, file=sys.stderr)
+        return 2
+    except OSError as e:
+        print(f"Couldn't reach {args.provider}: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_signals(args, cfg: Config) -> int:
+    from . import signals
+    found = signals.detect(metrics.nights(_store(cfg), cfg.tz))
+    if args.json:
+        print(json.dumps([s.as_dict() for s in found], indent=2))
+    elif not found:
+        print(f"Not enough history yet. Signals start after {signals.MIN_BASELINE + 1} nights.")
+    else:
+        for s in found:
+            print(f"[{s.level}] {s.title}\n  {s.detail}")
+        print("Patterns compared with your own baseline. Not a diagnosis.")
+    return 0
+
+
 def cmd_compare(args, cfg: Config) -> int:
     mapping = {}
     for m in args.map or []:
@@ -323,6 +380,28 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("readout", help="last night against your baseline")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_readout)
+
+    s = sub.add_parser("connect", help="let an AI app read your data: claude-desktop, lm-studio, cursor, claude-code, chatgpt")
+    s.add_argument("app")
+    s.add_argument("--metrics", help="comma list (default sleep,heart_rate,hrv,temperature)")
+    s.add_argument("--days", type=int, default=30)
+    s.add_argument("--expires", help="YYYY-MM-DD (default 90 days from today)")
+    s.add_argument("--dry-run", action="store_true")
+    s.set_defaults(fn=cmd_connect)
+
+    s = sub.add_parser("disconnect", help="remove an AI app and its grant")
+    s.add_argument("app")
+    s.set_defaults(fn=cmd_disconnect)
+
+    s = sub.add_parser("ask", help="ask a model with your own key, or a local model")
+    s.add_argument("provider", help="anthropic, openai, lm-studio or ollama")
+    s.add_argument("question", nargs="+")
+    s.add_argument("--model")
+    s.set_defaults(fn=cmd_ask)
+
+    s = sub.add_parser("signals", help="patterns this week against your baseline")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_signals)
 
     s = sub.add_parser("compare", help="check accuracy against your official Oura export")
     s.add_argument("export", help="export file (.csv, .json, .zip) or folder")

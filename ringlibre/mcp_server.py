@@ -56,6 +56,13 @@ def build_server(client: str, cfg: Config | None = None) -> MCPServer:
     def morning_readout() -> dict:
         return guarded(gate.morning_readout)
 
+    @server.tool(description="Patterns across the last week compared with the owner's baseline "
+                             "(HRV low, resting heart rate high, skin temperature warm, breathing high). "
+                             "Not diagnoses: describe them as patterns, never as conditions.")
+    def signals() -> dict:
+        res = guarded(gate.signals)
+        return res if isinstance(res, dict) else {"signals": res}
+
     @server.tool(description="When the ring last synced, firmware version and event count.")
     def sync_status() -> dict:
         return guarded(gate.sync_status)

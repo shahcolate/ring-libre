@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from . import metrics, readout
+from . import metrics, readout, signals
 from .audit import AuditLog
 from .grants import CATEGORIES, Grant, GrantStore, filter_rows
 from .store import RingStore
@@ -97,6 +97,16 @@ class Gate:
                           sorted(set(grant.metrics) & (needs | {"temperature", "breathing", "sleep"})),
                           len(result["signals"]))
         return result
+
+    def signals(self) -> list[dict]:
+        needs = {"hrv", "heart_rate", "temperature", "breathing"}
+        grant = self._grant("signals", {}, needs)
+        _, cutoff = self._window(grant, signals.BASELINE + signals.LOOKBACK)
+        found = signals.detect([n for n in metrics.nights(self.store, self.tz) if n.day >= cutoff])
+        rows = [s.as_dict() for s in found if s.metric in grant.metrics]
+        self.audit.record(self.client, "signals", {}, "allowed",
+                          sorted(set(grant.metrics) & needs), len(rows))
+        return rows
 
     def sync_status(self) -> dict:
         self._grant("sync_status", {}, {"device"})

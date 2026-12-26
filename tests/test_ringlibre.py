@@ -220,3 +220,90 @@ def test_ring5_finish_decoding():
     assert ring5_finish("2.1.0", bytes([0] * 8 + [9])) is None
     assert ring5_finish("1.9.0", bytes([0] * 8 + [2])) is None
     assert ring5_finish("2.1.0", None) is None
+
+
+def _nights(hrv, low=None, temp=None, breath=None):
+    from ringlibre.metrics import Night
+    out = []
+    for i, h in enumerate(hrv):
+        out.append(Night(day=f"2026-11-{i + 1:02d}", window_source="bedtime_period", start_unix=None,
+                         end_unix=None, duration_h=7.0, hr_avg=52.0,
+                         hr_lowest=(low[i] if low else 48.0), hrv_avg_ms=h, hrv_max_ms=h,
+                         skin_temp_c=35.0, temp_deviation_c=(temp[i] if temp else 0.0),
+                         breath_avg=(breath[i] if breath else 14.0), spo2_r_median=None, hrv_samples=80))
+    return out
+
+
+def test_signals_quiet_week_is_calm():
+    from ringlibre import signals
+    found = signals.detect(_nights([55, 57, 54, 56, 55, 58, 54, 56, 55, 57, 56, 54, 55, 57, 56]))
+    assert [s.kind for s in found] == ["steady"]
+
+
+def test_signals_hrv_drop_and_warm_streak():
+    from ringlibre import signals
+    hrv = [55, 57, 54, 56, 55, 58, 54, 56, 55, 57, 40, 39, 41, 38, 40]
+    temp = [0.0] * 12 + [0.6, 0.7, 0.9]
+    found = signals.detect(_nights(hrv, temp=temp))
+    kinds = {s.kind: s for s in found}
+    assert "hrv_low" in kinds and "temp_high" in kinds and "steady" not in kinds
+    assert kinds["hrv_low"].level == "watch"
+    assert "diagnos" not in " ".join(s.detail.lower() for s in found)
+
+
+def test_signals_need_history():
+    from ringlibre import signals
+    assert signals.detect(_nights([50, 40, 30])) == []
+
+
+def test_gate_filters_signals_by_grant(tmp_path, week):
+    store, days = week
+    gate, log = _gate(tmp_path, store, Grant(["temperature"], max_days=60))
+    rows = gate.signals()
+    assert all(r["metric"] == "temperature" for r in rows)
+    assert log.tail()[-1]["tool"] == "signals"
+
+
+def test_connect_json_app_keeps_other_servers(tmp_path, monkeypatch):
+    from ringlibre import connect
+    monkeypatch.setenv("RING_LIBRE_HOME", str(tmp_path / "home"))
+    cfg = tmp_path / "claude_desktop_config.json"
+    cfg.write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}, "theme": "dark"}))
+    monkeypatch.setitem(connect.APPS, "claude-desktop",
+                        connect.App("claude-desktop", "Claude Desktop", "json", str(cfg)))
+    lines = connect.connect("claude-desktop", ["sleep", "hrv"], 30, None)
+    data = json.loads(cfg.read_text())
+    assert data["theme"] == "dark" and "other" in data["mcpServers"]
+    assert data["mcpServers"]["ring-libre"]["args"] == ["mcp", "--client", "claude-desktop"]
+    assert list(tmp_path.glob("claude_desktop_config.json.bak-*"))
+    g = GrantStore(tmp_path / "home" / "grants.json").get("claude-desktop")
+    assert g.metrics == ["sleep", "hrv"] and g.expires
+    connect.disconnect("claude-desktop")
+    assert "ring-libre" not in json.loads(cfg.read_text())["mcpServers"]
+    assert GrantStore(tmp_path / "home" / "grants.json").get("claude-desktop") is None
+
+
+def test_ask_sends_only_granted_data(tmp_path, week):
+    from ringlibre import ask
+    store, _ = week
+    gs = GrantStore(tmp_path / "grants.json")
+    gs.set("api-ollama", Grant(["sleep"], max_days=400))
+    gate = Gate("api-ollama", store, gs, AuditLog(tmp_path / "audit.jsonl"), TZ)
+    seen = {}
+    def fake_post(url, body, headers):
+        seen.update(url=url, body=body, headers=headers)
+        return {"choices": [{"message": {"content": "ok"}}]}
+    assert ask.ask("ollama", "how did I sleep?", gate, post=fake_post) == "ok"
+    assert seen["url"].startswith("http://127.0.0.1")
+    sent = seen["body"]["messages"][1]["content"]
+    assert "duration_h" in sent and "hrv_avg_ms" not in sent and "hr_lowest" not in sent
+    assert "authorization" not in seen["headers"]
+
+
+def test_ask_needs_key_for_cloud(tmp_path, week, monkeypatch):
+    from ringlibre import ask
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    store, _ = week
+    gate, _ = _gate(tmp_path, store, Grant(["sleep"]))
+    with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
+        ask.ask("anthropic", "hi", gate, post=lambda *a: {})

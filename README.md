@@ -11,6 +11,34 @@ The Bluetooth work isn't mine. [open_oura](https://github.com/Th0rgal/open_oura)
 
 It doesn't recreate Oura's Readiness, Sleep or Activity scores, sleep stages, or workout detection. Nothing here is medical advice.
 
+## Free your data in four steps
+
+About 15 minutes on a Mac.
+
+1. **Save your history.** Sync in the Oura app, then request your data export from Oura's Membership Hub. Keep the file: it's your history and your accuracy check later.
+2. **Install ring-libre.** `git clone https://github.com/shahcolate/ring-libre && cd ring-libre && ./scripts/install.sh`
+3. **Pair your ring.** A one-time reset gives the ring a key only you hold. Sync in the Oura app first, because the reset erases anything not yet synced. Steps are under "Getting your ring key" below.
+4. **Choose your AI**, or none. See the next section.
+
+## Choose your AI
+
+Your data, your choice. Each AI gets its own grant (which metrics, how far back, until when), and every read goes into the access log.
+
+| You want | Run | Where your data goes |
+| --- | --- | --- |
+| Claude Desktop | `ringlibre connect claude-desktop` | Claude Desktop, which sends what it reads to Anthropic |
+| ChatGPT desktop | `ringlibre connect chatgpt` | Adds it through Codex, which shares MCP setup with ChatGPT desktop |
+| A local model in LM Studio | `ringlibre connect lm-studio` | Stays on your Mac. LM Studio asks before each tool call |
+| A local model in Ollama | `ringlibre grant api-ollama --metrics sleep,hrv` then `ringlibre ask ollama "how did I sleep this week?"` | Stays on your Mac |
+| Your own API key | `export ANTHROPIC_API_KEY=...` then `ringlibre grant api-anthropic --metrics sleep,hrv` and `ringlibre ask anthropic "..."` | Only the granted data, sent to the provider you picked. Works the same with `openai` |
+| Cursor or Claude Code | `ringlibre connect cursor` or `ringlibre connect claude-code` | That tool's model provider |
+
+`connect` backs up the app's config file, adds ring-libre, and creates a grant for sleep, heart rate, HRV and skin temperature over 30 days that ends in 90 days. Change that with `--metrics`, `--days` and `--expires`. `ringlibre disconnect <app>` removes both. ring-libre never stores API keys; `ask` reads them from your shell.
+
+## Signals
+
+`ringlibre signals` (and the `signals` MCP tool) looks at the last 7 nights against your own 4-week baseline: HRV lower than usual, resting heart rate running high, skin temperature staying warm, breathing higher at night. They're patterns, not diagnoses, and they only use what the ring measures. Signals start once there are 8 nights on record.
+
 ## Status
 
 v0.1. The metric, permission, audit and compare layers are tested on synthetic data in open_oura's database format. It has not yet run against a real Ring 5 sync. Expect the first real night to need fixes.
@@ -136,7 +164,7 @@ Add the server to Claude Desktop (`~/Library/Application Support/Claude/claude_d
 }
 ```
 
-Tools: `permissions`, `nights`, `activity`, `morning_readout`, `sync_status` (which also reports your ring's finish when it's a Ring 5). Fields outside the grant are removed before they leave the process, and `days` is capped at the grant's limit.
+Tools: `permissions`, `nights`, `activity`, `morning_readout`, `signals`, `sync_status` (which also reports your ring's finish when it's a Ring 5). Fields outside the grant are removed before they leave the process, and `days` is capped at the grant's limit.
 
 The `--client` name comes from your own config file, so it's a policy for agents you set up yourself. It doesn't protect you from malware that's already running as your user.
 
