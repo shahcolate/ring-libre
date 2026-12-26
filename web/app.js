@@ -238,7 +238,7 @@
     const perms = S.data?.permissions;
     return `<div class="stack">
       <h1>Your data stays with you.</h1>
-      <p class="sub">This app is a static page. It has no server or database, and it sends nothing to anyone, including whoever hosts it.</p>
+      <p class="sub">${PRIVATE ? 'This app runs on your own Mac and only your devices can reach it. Nothing goes anywhere else.' : 'This app is a static page. It has no server or database, and it sends nothing to anyone, including whoever hosts it.'}</p>
       <div class="glass stack" style="gap:10px">
         <div class="row"><h2>Showing</h2><span class="small">${esc(src)}</span></div>
         ${S.source === 'mac' ? `<div class="row"><span class="small">Mac address</span><span class="small" style="max-width:60%;overflow-wrap:anywhere;text-align:right">${esc(S.conn?.url)}</span></div>` : ''}
@@ -246,7 +246,7 @@
         ${perms?.expires ? `<div class="row"><span class="small">Until</span><span class="small">${esc(perms.expires)}</span></div>` : ''}
         <label style="flex-direction:row;align-items:center;justify-content:space-between;min-height:44px;font-size:14px;color:var(--ink)">Remember on this device
           <input id="remember" type="checkbox" ${S.remember ? 'checked' : ''} style="width:22px;min-height:22px;accent-color:var(--accent)"></label>
-        <p class="small">Off by default. When it's on, your connection${S.source !== 'mac' ? ' and data' : ''} stay in this browser's storage on this device only.</p>
+        <p class="small">${PRIVATE ? 'Private mode: this page and your data both come from your own Mac over your tailnet. Only the sign-in token is kept on this device, never your readings.' : `Off by default. When it's on, your connection${S.source !== 'mac' ? ' and data' : ''} stay in this browser's storage on this device only.`}</p>
       </div>
       <div class="list">
         ${S.source === 'mac' ? `<button class="btn link" data-act="refresh" style="justify-content:flex-start">Refresh from my Mac</button>` : ''}
@@ -305,6 +305,17 @@ tailscale serve --bg 8765</pre>
     </div>`;
   }
 
+  function viewPrivateSetup() {
+    return `<div class="stack" style="gap:16px">
+      <span class="small" style="color:var(--accent)">ring-libre, private mode</span>
+      <h1>Open the setup link from your Mac.</h1>
+      <p class="sub">This app is running on your own Mac and only your devices can reach it. To sign this device in, run this on the Mac and open the link it prints, here, once:</p>
+      <pre class="code">ringlibre serve --private</pre>
+      <p class="small">The link carries a token after the #, which never reaches a server or a log. After that, add this page to your Home Screen.</p>
+      ${S.error ? `<p class="error">${esc(S.error)} If you ran <code>--new-token</code>, open the new link.</p>` : ''}
+    </div>`;
+  }
+
   function viewPassphrase() {
     return `<form id="pass" class="stack">
       <h1>This export is locked.</h1><p class="sub">Your passphrase opens it here, in this browser. It's never sent anywhere.</p>
@@ -315,14 +326,14 @@ tailscale serve --bg 8765</pre>
   }
 
   // ---------- routing and events
-  const ROUTES = { today: viewToday, nights: viewNights, signals: viewSignals, ai: viewAI, privacy: viewPrivacy, start: viewStart, connect: viewConnect, passphrase: viewPassphrase };
+  const ROUTES = { today: viewToday, nights: viewNights, signals: viewSignals, ai: viewAI, privacy: viewPrivacy, start: viewStart, connect: viewConnect, passphrase: viewPassphrase, private: viewPrivateSetup };
   const DATA_ROUTES = new Set(['today', 'nights', 'signals']);
   let pendingFile = null;
 
   function render() {
     let route = (location.hash || '#today').slice(1);
     if (!ROUTES[route]) route = 'today';
-    if (DATA_ROUTES.has(route) && !S.data) route = 'start';
+    if (DATA_ROUTES.has(route) && !S.data) route = PRIVATE ? 'private' : 'start';
     applyFinish();
     const tabs = $('#tabs');
     tabs.hidden = !S.data;
@@ -379,14 +390,43 @@ tailscale serve --bg 8765</pre>
     setData(await r.json(), 'demo');
   }
 
-  window.addEventListener('hashchange', () => { render(); $('#view').focus({ preventScroll: true }); window.scrollTo(0, 0); });
+  window.addEventListener('hashchange', () => {
+    if (PRIVATE && takeToken()) { refresh(); return; }
+    render(); $('#view').focus({ preventScroll: true }); window.scrollTo(0, 0);
+  });
 
   // ---------- start
+  let PRIVATE = false;
   try {
     const saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
     if (saved?.remember) Object.assign(S, { remember: true, conn: saved.conn, finish: saved.finish, source: saved.source, data: saved.data });
   } catch { localStorage.removeItem(STORE_KEY); }
-  render();
-  if (S.source === 'mac' && S.conn) refresh();
+
+  // A setup link from `ringlibre serve --private` carries the token after the #.
+  // Keep it on this device only, and take it out of the address bar and history.
+  function takeToken() {
+    const m = location.hash.match(/^#token=([A-Za-z0-9_-]{20,})$/);
+    if (!m) return false;
+    S.conn = { url: location.origin, token: m[1] }; S.source = 'mac'; S.remember = true; S.error = null;
+    history.replaceState(null, '', location.pathname + '#today');
+    save();
+    return true;
+  }
+
+  async function boot() {
+    // Private mode: this page was served by `ringlibre serve --private` on your own Mac.
+    try {
+      const r = await fetch('api/mode', { cache: 'no-store' });
+      PRIVATE = r.ok && (await r.json()).mode === 'private';
+    } catch { PRIVATE = false; }
+    if (PRIVATE) {
+      takeToken();
+      if (S.conn && S.conn.url !== location.origin) S.conn = null;
+      if (S.conn) { S.source = 'mac'; await refresh(); }
+    }
+    render();
+    if (!PRIVATE && S.source === 'mac' && S.conn) refresh();
+  }
+  boot();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

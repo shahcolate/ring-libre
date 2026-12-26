@@ -130,7 +130,16 @@ The `web/` folder is a phone app you open in the browser and add to your Home Sc
 
 Or deploy from your clone with `npx netlify-cli deploy --prod --dir web`. Any static host works.
 
-Your copy gets data one of three ways:
+> [!TIP]
+> **Private mode** skips public hosting entirely. Your Mac serves the app and your data together, and only devices signed in to your Tailscale account can reach it:
+> ```sh
+> ringlibre grant web --metrics sleep,heart_rate,hrv,temperature,breathing,activity,device --days 60 --expires 2027-06-30
+> ringlibre serve --private
+> tailscale serve --bg 8765
+> ```
+> Open the link it prints on your phone once, then add the page to your Home Screen. The token sits after the `#`, so it never reaches a server or a log, and the app clears it from the address bar. `ringlibre serve --private --new-token` signs out every device.
+
+A hosted copy gets data one of three ways:
 
 1. **Live from your Mac.**
    ```sh
@@ -277,7 +286,7 @@ It can. The protocol is reverse-engineered, so a change on Oura's side can break
 | `ringlibre grant`, `revoke`, `grants` | Manage permissions |
 | `ringlibre audit [--verify]` | Read or verify the access log |
 | `ringlibre doctor`, `export`, `decrypt`, `forget` | Privacy tools |
-| `ringlibre serve` | Read-only API for your web app |
+| `ringlibre serve [--private]` | Read-only API for your web app, or the app and API together for your own devices only |
 | `ringlibre compare <export>` | Accuracy against the Oura export |
 | `ringlibre report [--accuracy <export>]` | Counts-only tester report |
 | `ringlibre schedule [--install]` | Background sync on macOS |

@@ -43,6 +43,8 @@ def cmd_init(args, cfg: Config) -> int:
         cfg.oura_bin = args.oura_bin
     if args.ring_name:
         cfg.ring_name = args.ring_name
+    if args.web_dir:
+        cfg.web_dir = str(Path(args.web_dir).expanduser().resolve())
     path = cfg.save()
     print(f"Saved {path}")
     print(f"Database: {cfg.db}\nKey file: {cfg.key_file}\nRing name: {cfg.ring_name}")
@@ -236,59 +238,40 @@ def cmd_ask(args, cfg: Config) -> int:
 def cmd_serve(args, cfg: Config) -> int:
     from . import serve
     origins = set(args.allow_origin or [])
-    if not origins:
-        print("Add the address of your web app: --allow-origin https://your-site.netlify.app", file=sys.stderr)
+    app_dir = None
+    if args.private:
+        app_dir = serve.find_web_dir(cfg)
+        if app_dir is None:
+            print("Can't find the web app's files. Run: ringlibre init --web-dir /path/to/ring-libre/web",
+                  file=sys.stderr)
+            return 2
+    elif not origins:
+        print("Use --private to serve the app from this Mac, or add your hosted copy's address with "
+              "--allow-origin https://your-site.netlify.app", file=sys.stderr)
         return 2
     token = serve.get_or_create_token(rotate=args.new_token)
-    g = GrantStore(home() / "grants.json").get(serve.CLIENT)
-    if g is None:
+    if GrantStore(home() / "grants.json").get(serve.CLIENT) is None:
         print("The web app has no grant yet, so it will show nothing. Run, for example:\n"
               "  ringlibre grant web --metrics sleep,heart_rate,hrv,temperature,breathing,activity,device "
-              "--days 60 --expires 2027-06-30", file=sys.stderr)
-    srv = serve.make_server(cfg, args.port, origins, token)
-    print(f"Serving on http://127.0.0.1:{args.port} for {', '.join(sorted(origins))}")
-    print(f"Token (paste into the web app once): {token}")
-    print(f"To reach it from your phone: tailscale serve --bg {args.port}")
+              "--days 60 --expires 2027-06-30\n", file=sys.stderr)
+    srv = serve.make_server(cfg, args.port, origins, token, app_dir)
+    if args.private:
+        name = serve.tailnet_name()
+        host = f"https://{name}" if name else "https://<this-mac>.<your-tailnet>.ts.net"
+        print("Private mode: the app and your data, served from this Mac only.\n")
+        print(f"1. Put it on your tailnet (once):  tailscale serve --bg {args.port}")
+        print(f"2. On your phone, open this link once, then Add to Home Screen:\n   {host}/#token={token}")
+        print("\nOnly devices signed in to your Tailscale account can reach that address.")
+        print("The token is after the #, so it's never sent to a server or kept in a log.")
+        print("To sign out every device: ringlibre serve --private --new-token")
+    else:
+        print(f"Serving on http://127.0.0.1:{args.port} for {', '.join(sorted(origins))}")
+        print(f"Token (paste into the web app once): {token}")
+        print(f"To reach it from your phone: tailscale serve --bg {args.port}")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
-    return 0
-
-
-def cmd_handback(args, cfg: Config) -> int:
-    """Get ready to return the ring to the Oura app without losing anything."""
-    from . import privacy
-    print("1. Final sync, so nothing is left only on the ring.")
-    rc = cmd_sync(args, cfg)
-    if rc != 0:
-        print("Sync didn't finish. Fix that before resetting: anything still on the ring would be lost.",
-              file=sys.stderr)
-        return rc
-    out = Path(args.out).expanduser()
-    print(f"\n2. Exporting everything to {out}.")
-    passphrase = None
-    if args.encrypt:
-        import getpass
-        passphrase = getpass.getpass("Passphrase for the export: ")
-        if getpass.getpass("Same passphrase again: ") != passphrase:
-            print("The passphrases didn't match.", file=sys.stderr)
-            return 2
-    res = privacy.export(cfg, out, passphrase)
-    print(f"   {res['nights']} nights and {res['events']} events saved.")
-    print(f"""
-3. Reset the ring and set it up in the Oura app:
-   - On the charger: follow Oura's factory reset steps, or run
-     {cfg.oura_bin} --key-file {cfg.key_file} factory-reset --yes
-   - Then open the Oura app and choose Set up a new ring, signed in to your usual account.
-
-Your ring-libre history stays on this Mac and in {out}. Oura can't import it, so those
-nights won't show in the Oura app. ring-libre can still show them, and Claude can still
-read them if you've granted it.
-
-To come back later: reset the ring again and pair with the same key file, so the
-history stays with the same device:
-   {cfg.oura_bin} --key-file {cfg.key_file} --name "" pair""")
     return 0
 
 
@@ -416,6 +399,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--tz", help="IANA time zone, e.g. America/Los_Angeles")
     s.add_argument("--oura-bin", help="path to open_oura's `oura` binary")
     s.add_argument("--ring-name", help='Bluetooth name filter (default "Oura Ring 5")')
+    s.add_argument("--web-dir", help="folder holding the web app (for serve --private)")
     s.set_defaults(fn=cmd_init)
 
     s = sub.add_parser("sync", help="pull new data from the ring over Bluetooth")
@@ -459,6 +443,8 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=cmd_ask)
 
     s = sub.add_parser("serve", help="read-only API for your own copy of the web app")
+    s.add_argument("--private", action="store_true",
+                   help="serve the web app itself from this Mac too, for your own devices only")
     s.add_argument("--allow-origin", action="append", metavar="URL")
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--new-token", action="store_true", help="replace the token, signing out every browser")
