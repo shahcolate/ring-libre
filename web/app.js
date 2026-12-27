@@ -265,7 +265,7 @@ ringlibre audit</pre>
 
   function viewStart() {
     return `<div class="stack" style="gap:20px">
-      <div class="stack" style="gap:10px"><span class="small" style="color:var(--accent)">ring-libre</span>
+      <div class="stack" style="gap:10px"><span class="brand"><img src="assets/mark.svg" alt="" width="26" height="26">ring-libre</span>
         <h1 style="font-size:34px">Free your data in four steps.</h1>
         <p class="sub">About 15 minutes on a Mac. You keep the history you already have.</p></div>
       <div class="stack">
