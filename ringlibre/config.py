@@ -19,6 +19,7 @@ class Config:
     ring_name: str = "Oura Ring 5"
     oura_bin: str = "oura"
     tz: str | None = None
+    web_dir: str = ""
 
     @classmethod
     def load(cls) -> "Config":

@@ -335,3 +335,38 @@ def test_serve_requires_token_and_allowed_origin(tmp_path, week, monkeypatch):
         assert body["days"] is None
     finally:
         srv.shutdown()
+
+
+def test_private_mode_serves_app_and_guards_data(tmp_path, week, monkeypatch):
+    import threading, urllib.request, urllib.error
+    from pathlib import Path as P
+    from ringlibre import serve
+    from ringlibre.config import Config
+    monkeypatch.setenv("RING_LIBRE_HOME", str(tmp_path))
+    store, _ = week
+    web = P(__file__).resolve().parents[1] / "web"
+    GrantStore(tmp_path / "grants.json").set("web", Grant(["sleep"], max_days=400))
+    (tmp_path / "secret.txt").write_text("nope")
+    srv = serve.make_server(Config(db=str(store.path), tz=TZ), 0, set(), "tok", web)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    def get(path, headers=None):
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=headers or {})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, dict(r.headers), r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, dict(e.headers), e.read()
+    try:
+        code, headers, body = get("/")
+        assert code == 200 and b"ring-libre" in body
+        assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+        assert json.loads(get("/api/mode")[2]) == {"mode": "private"}
+        assert get("/app.js")[0] == 200
+        assert get("/../ringlibre/serve.py")[0] == 404
+        assert get("/%2e%2e/pyproject.toml")[0] == 404
+        assert get("/api/snapshot")[0] == 401
+        code, _, body = get("/api/snapshot", {"Authorization": "Bearer tok"})
+        assert code == 200 and json.loads(body)["nights"]
+    finally:
+        srv.shutdown()

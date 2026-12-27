@@ -43,7 +43,7 @@ mkdir -p "$HOME/.local/bin"
 ln -sf "$HOME_DIR/venv/bin/ringlibre" "$HOME/.local/bin/ringlibre"
 
 TZ_NAME="$(readlink /etc/localtime 2>/dev/null | sed 's#.*/zoneinfo/##' || true)"
-"$HOME/.local/bin/ringlibre" init --oura-bin "$OURA_BIN" ${TZ_NAME:+--tz "$TZ_NAME"}
+"$HOME/.local/bin/ringlibre" init --oura-bin "$OURA_BIN" --web-dir "$REPO_ROOT/web" ${TZ_NAME:+--tz "$TZ_NAME"}
 
 say "Done"
 cat <<EOF
