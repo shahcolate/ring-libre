@@ -111,3 +111,5 @@ details .how{margin:10px 0 4px 50px;display:flex;flex-direction:column;gap:8px}
 @keyframes drift{to{transform:scale(1.08) translateX(-10px)}}
 @keyframes draw{from{stroke-dashoffset:1}}
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+.brand{display:inline-flex;align-items:center;gap:8px;font-size:15px;color:var(--ink);letter-spacing:.2px}
+.brand img{display:block}
